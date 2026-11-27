@@ -53,6 +53,10 @@ SOKOL_GFX_API_DECL void sgext_apply_storage_buffer_binding(sg_shader_stage stage
 /// via sokol_gfx_ext_sync.h's sgext_commit_and_wait()).
 SOKOL_GFX_API_DECL void sgext_storage_buffer_copy_data(sg_buffer buf, sgext_mutable_range data);
 
+/// CPU pointer to the buffer's contents, or null when the backend can't expose one without a transfer
+/// (GL, Vulkan, non-unified Metal). Valid after GPU writes complete.
+SOKOL_GFX_API_DECL const void* sgext_storage_buffer_contents(sg_buffer buf);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif
@@ -154,6 +158,13 @@ void _sgext_mtl_storage_buffer_copy_data(sg_buffer stg_buf, sgext_mutable_range 
     memcpy(rg.ptr, mtl_buf.contents, rg.size);
 }
 
+const void* _sgext_mtl_storage_buffer_contents(sg_buffer stg_buf)
+{
+    _sg_buffer_t* buf = _sg_lookup_buffer(stg_buf.id);
+    id<MTLBuffer> mtl_buf = _sg_mtl_id(buf->mtl.buf[buf->cmn.active_slot]);
+    return mtl_buf.storageMode == MTLStorageModeShared ? mtl_buf.contents : nullptr;
+}
+
 
 #elif defined(SOKOL_VULKAN)
 
@@ -210,6 +221,16 @@ void _sgext_vk_storage_buffer_copy_data(sg_buffer stg_buf, sgext_mutable_range r
 #else
 #error "Unsupported backend"
 #endif
+
+const void* sgext_storage_buffer_contents(sg_buffer buf)
+{
+#if defined(SOKOL_METAL)
+    return _sgext_mtl_storage_buffer_contents(buf);
+#else
+    (void)buf;
+    return nullptr;
+#endif
+}
 
 sg_buffer sgext_make_storage_buffer(sg_buffer_desc* desc)
 {
