@@ -47,6 +47,25 @@ SOKOL_GFX_API_DECL void sgext_commit_and_wait(void);
 */
 SOKOL_GFX_API_DECL void sgext_wait_for_gpu(void);
 
+/*
+    sgext_frame_index
+
+    The frame sg_commit() will close; it advances on every commit.
+    (sg_query_stats().cur_frame.frame_index reads 0 between commits, so it can't key per-frame limits)
+*/
+SOKOL_GFX_API_DECL uint32_t sgext_frame_index(void);
+
+/*
+    sgext_fence
+
+    Marks the GPU work encoded so far. sgext_wait_fence blocks until complete,
+    committing first if the fence is still in the current frame.
+*/
+typedef struct sgext_fence { void* ptr; } sgext_fence;
+SOKOL_GFX_API_DECL sgext_fence sgext_make_fence(void);
+SOKOL_GFX_API_DECL void sgext_wait_fence(sgext_fence fence);
+SOKOL_GFX_API_DECL void sgext_destroy_fence(sgext_fence fence);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif
@@ -80,6 +99,22 @@ void _sgext_gl_wait_for_gpu(void)
     glFinish();
 }
 
+sgext_fence _sgext_gl_make_fence(void)
+{
+    sgext_fence f = { (void*)glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0) };
+    return f;
+}
+
+void _sgext_gl_wait_fence(sgext_fence fence)
+{
+    glClientWaitSync((GLsync)fence.ptr, GL_SYNC_FLUSH_COMMANDS_BIT, UINT64_MAX);
+}
+
+void _sgext_gl_destroy_fence(sgext_fence fence)
+{
+    glDeleteSync((GLsync)fence.ptr);
+}
+
 #elif defined(SOKOL_METAL)
 
 void _sgext_mtl_commit_and_wait(void)
@@ -107,6 +142,27 @@ void _sgext_mtl_wait_for_gpu(void)
     [sync_buffer waitUntilCompleted];
 }
 
+sgext_fence _sgext_mtl_make_fence(void)
+{
+    sgext_fence f = { _sg.mtl.cmd_buffer ? (void*)CFRetain((__bridge CFTypeRef)_sg.mtl.cmd_buffer) : NULL };
+    return f;
+}
+
+void _sgext_mtl_wait_fence(sgext_fence fence)
+{
+    id<MTLCommandBuffer> cmd_buffer = (__bridge id<MTLCommandBuffer>)fence.ptr;
+    if (cmd_buffer.status < MTLCommandBufferStatusCommitted) {
+        _sgext_mtl_commit_and_wait();
+        return;
+    }
+    [cmd_buffer waitUntilCompleted];
+}
+
+void _sgext_mtl_destroy_fence(sgext_fence fence)
+{
+    CFRelease((CFTypeRef)fence.ptr);
+}
+
 #elif defined(SOKOL_VULKAN)
 
 void _sgext_vk_commit_and_wait(void)
@@ -118,6 +174,25 @@ void _sgext_vk_commit_and_wait(void)
 void _sgext_vk_wait_for_gpu(void)
 {
     vkDeviceWaitIdle((VkDevice)_sg.vk.dev);
+}
+
+// Device-wide: waiting on a fence waits for all submitted work.
+sgext_fence _sgext_vk_make_fence(void)
+{
+    sgext_fence f = { (void*)1 };
+    return f;
+}
+
+void _sgext_vk_wait_fence(sgext_fence fence)
+{
+    (void)fence;
+    sg_commit();
+    vkDeviceWaitIdle((VkDevice)_sg.vk.dev);
+}
+
+void _sgext_vk_destroy_fence(sgext_fence fence)
+{
+    (void)fence;
 }
 
 #endif
@@ -149,6 +224,52 @@ void sgext_wait_for_gpu(void)
     _sgext_mtl_wait_for_gpu();
 #elif defined(SOKOL_VULKAN)
     _sgext_vk_wait_for_gpu();
+#else
+#error "INVALID BACKEND"
+#endif
+}
+
+uint32_t sgext_frame_index(void)
+{
+    return _sg.frame_index;
+}
+
+sgext_fence sgext_make_fence(void)
+{
+#if defined(_SOKOL_ANY_GL)
+    return _sgext_gl_make_fence();
+#elif defined(SOKOL_METAL)
+    return _sgext_mtl_make_fence();
+#elif defined(SOKOL_VULKAN)
+    return _sgext_vk_make_fence();
+#else
+#error "INVALID BACKEND"
+#endif
+}
+
+void sgext_wait_fence(sgext_fence fence)
+{
+    if (!fence.ptr) return;
+#if defined(_SOKOL_ANY_GL)
+    _sgext_gl_wait_fence(fence);
+#elif defined(SOKOL_METAL)
+    _sgext_mtl_wait_fence(fence);
+#elif defined(SOKOL_VULKAN)
+    _sgext_vk_wait_fence(fence);
+#else
+#error "INVALID BACKEND"
+#endif
+}
+
+void sgext_destroy_fence(sgext_fence fence)
+{
+    if (!fence.ptr) return;
+#if defined(_SOKOL_ANY_GL)
+    _sgext_gl_destroy_fence(fence);
+#elif defined(SOKOL_METAL)
+    _sgext_mtl_destroy_fence(fence);
+#elif defined(SOKOL_VULKAN)
+    _sgext_vk_destroy_fence(fence);
 #else
 #error "INVALID BACKEND"
 #endif
