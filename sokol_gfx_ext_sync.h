@@ -58,12 +58,13 @@ SOKOL_GFX_API_DECL uint32_t sgext_frame_index(void);
 /*
     sgext_fence
 
-    Marks the GPU work encoded so far. sgext_wait_fence blocks until complete,
-    committing first if the fence is still in the current frame.
+    Marks the GPU work encoded so far. sgext_wait_fence blocks until complete, committing first
+    if still in the current frame; sgext_fence_signaled polls, and needs the frame committed.
 */
 typedef struct sgext_fence { void* ptr; } sgext_fence;
 SOKOL_GFX_API_DECL sgext_fence sgext_make_fence(void);
 SOKOL_GFX_API_DECL void sgext_wait_fence(sgext_fence fence);
+SOKOL_GFX_API_DECL bool sgext_fence_signaled(sgext_fence fence);
 SOKOL_GFX_API_DECL void sgext_destroy_fence(sgext_fence fence);
 
 #ifdef __cplusplus
@@ -108,6 +109,12 @@ sgext_fence _sgext_gl_make_fence(void)
 void _sgext_gl_wait_fence(sgext_fence fence)
 {
     glClientWaitSync((GLsync)fence.ptr, GL_SYNC_FLUSH_COMMANDS_BIT, UINT64_MAX);
+}
+
+bool _sgext_gl_fence_signaled(sgext_fence fence)
+{
+    GLenum res = glClientWaitSync((GLsync)fence.ptr, GL_SYNC_FLUSH_COMMANDS_BIT, 0);
+    return res == GL_ALREADY_SIGNALED || res == GL_CONDITION_SATISFIED;
 }
 
 void _sgext_gl_destroy_fence(sgext_fence fence)
@@ -158,6 +165,12 @@ void _sgext_mtl_wait_fence(sgext_fence fence)
     [cmd_buffer waitUntilCompleted];
 }
 
+bool _sgext_mtl_fence_signaled(sgext_fence fence)
+{
+    id<MTLCommandBuffer> cmd_buffer = (__bridge id<MTLCommandBuffer>)fence.ptr;
+    return cmd_buffer.status >= MTLCommandBufferStatusCompleted;
+}
+
 void _sgext_mtl_destroy_fence(sgext_fence fence)
 {
     CFRelease((CFTypeRef)fence.ptr);
@@ -176,11 +189,26 @@ void _sgext_vk_wait_for_gpu(void)
     vkDeviceWaitIdle((VkDevice)_sg.vk.dev);
 }
 
-// Device-wide: waiting on a fence waits for all submitted work.
+// Device-wide: waiting on a fence waits for all submitted work. Holds the frame index + 1.
 sgext_fence _sgext_vk_make_fence(void)
 {
-    sgext_fence f = { (void*)1 };
+    sgext_fence f = { (void*)((uintptr_t)_sg.frame_index + 1) };
     return f;
+}
+
+// Every slot fence but the open frame's signaled means all submitted work is done.
+bool _sgext_vk_fence_signaled(sgext_fence fence)
+{
+    if ((uintptr_t)fence.ptr - 1 == (uintptr_t)_sg.frame_index)
+        return false;
+    VkDevice dev = (VkDevice)_sg.vk.dev;
+    for (int slot = 0; slot < SG_NUM_INFLIGHT_FRAMES; ++slot) {
+        if (_sg.vk.frame.cmd_buf && slot == (int)_sg.vk.frame_slot)
+            continue;
+        if (vkGetFenceStatus(dev, _sg.vk.frame.slot[slot].fence) != VK_SUCCESS)
+            return false;
+    }
+    return true;
 }
 
 void _sgext_vk_wait_fence(sgext_fence fence)
@@ -256,6 +284,20 @@ void sgext_wait_fence(sgext_fence fence)
     _sgext_mtl_wait_fence(fence);
 #elif defined(SOKOL_VULKAN)
     _sgext_vk_wait_fence(fence);
+#else
+#error "INVALID BACKEND"
+#endif
+}
+
+bool sgext_fence_signaled(sgext_fence fence)
+{
+    if (!fence.ptr) return true;
+#if defined(_SOKOL_ANY_GL)
+    return _sgext_gl_fence_signaled(fence);
+#elif defined(SOKOL_METAL)
+    return _sgext_mtl_fence_signaled(fence);
+#elif defined(SOKOL_VULKAN)
+    return _sgext_vk_fence_signaled(fence);
 #else
 #error "INVALID BACKEND"
 #endif

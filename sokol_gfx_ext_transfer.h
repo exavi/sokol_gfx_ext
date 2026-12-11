@@ -557,6 +557,9 @@ static void _sgext_gl_copy_view_to_image(sg_view src_view, sg_image dst_image)
 typedef struct _sgext_mtl_transfer_buffer {
     uint32_t _start_canary;
     const _sg_image_t* img;
+    int mip_level;
+    int width;
+    int height;
     sg_buffer mtl_buf;
     int active_slot;
     size_t data_size;
@@ -586,6 +589,9 @@ static sgext_transfer_buffer _sgext_mtl_make_transfer_buffer(const sgext_transfe
     }
 
     buf->img = img;
+    buf->mip_level = view->cmn.img.mip_level;
+    buf->width = _sg_miplevel_dim(img->cmn.width, buf->mip_level);
+    buf->height = _sg_miplevel_dim(img->cmn.height, buf->mip_level);
 
     // Create staging buffer
     sg_buffer_desc buf_desc = {
@@ -594,7 +600,7 @@ static sgext_transfer_buffer _sgext_mtl_make_transfer_buffer(const sgext_transfe
     };
 
     sg_pixelformat_info format_info = sg_query_pixelformat(img->cmn.pixel_format);
-    buf_desc.size = img->cmn.width * img->cmn.height * format_info.bytes_per_pixel;
+    buf_desc.size = buf->width * buf->height * format_info.bytes_per_pixel;
 
     // injected buffers: sokol's stream usage makes them write-combined (slow CPU reads)
     id<MTLBuffer> cached[SG_NUM_INFLIGHT_FRAMES];
@@ -656,13 +662,13 @@ static void _sgext_mtl_transfer_copy(sgext_transfer_buffer buf_dst)
 
     [blitEncoder copyFromTexture:src_mtl_img
                      sourceSlice:0
-                     sourceLevel:0
+                     sourceLevel:buf->mip_level
                     sourceOrigin:MTLOriginMake(0, 0, 0)
-                      sourceSize:MTLSizeMake(img->cmn.width, img->cmn.height, 1)
+                      sourceSize:MTLSizeMake(buf->width, buf->height, 1)
                         toBuffer:mtl_buf
                destinationOffset:0
-          destinationBytesPerRow:img->cmn.width * format_info.bytes_per_pixel
-        destinationBytesPerImage:img->cmn.width * img->cmn.height * format_info.bytes_per_pixel];
+          destinationBytesPerRow:buf->width * format_info.bytes_per_pixel
+        destinationBytesPerImage:buf->width * buf->height * format_info.bytes_per_pixel];
 
     [blitEncoder endEncoding];
 
@@ -712,7 +718,7 @@ static size_t _sgext_mtl_calc_offset(_sgext_transfer_buffer* buf, uint32_t x, ui
 
     sg_pixelformat_info format_info = sg_query_pixelformat(img->cmn.pixel_format);
 
-    return (y * img->cmn.width + x) * format_info.bytes_per_pixel;
+    return (y * buf->width + x) * format_info.bytes_per_pixel;
 }
 
 static void _sgext_mtl_transfer_read(sgext_transfer_buffer cap_buf, uint32_t x, uint32_t y, void* dst, size_t size)
