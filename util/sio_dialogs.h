@@ -512,7 +512,7 @@ void _siodlg_ios_pick_open(const siodlg_file_dialog_desc_t* desc, void* user_dat
     if ([parent isKindOfClass:[UIWindow class]])
         presenterVC = ((UIWindow*)parent).rootViewController;
     else if ([parent isKindOfClass:[UIViewController class]])
-        presenterVC = (UIViewController*)desc->parent;
+        presenterVC = (__bridge UIViewController*)desc->parent;
 
     if (!presenterVC)
         presenterVC = [[UIApplication sharedApplication] topMostViewController];
@@ -546,7 +546,7 @@ bool _siodlg_ios_pick_move(const siodlg_file_dialog_desc_t* desc, const char* pa
     if ([parent isKindOfClass:[UIWindow class]])
         presenterVC = ((UIWindow*)parent).rootViewController;
     else if ([parent isKindOfClass:[UIViewController class]])
-        presenterVC = (UIViewController*)desc->parent;
+        presenterVC = (__bridge UIViewController*)desc->parent;
 
     if (!presenterVC)
         presenterVC = [[UIApplication sharedApplication] topMostViewController];
